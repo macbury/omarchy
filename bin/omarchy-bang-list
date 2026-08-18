@@ -1,0 +1,65 @@
+#!/bin/bash
+
+# omarchy:summary=List launcher search bangs from defaults, user config, and web apps
+
+set -euo pipefail
+
+default_file="$OMARCHY_PATH/default/omarchy/omarchy-bangs.jsonc"
+user_file="$HOME/.config/omarchy/extensions/omarchy-bangs.jsonc"
+
+# JSONC to JSON: drop full-line comments, then trailing commas. Comments must
+# sit on their own lines so protocol-relative slashes inside urls survive.
+strip_jsonc() {
+  if [[ -f $1 ]]; then
+    sed -E 's~^[[:space:]]*//.*$~~' "$1" | sed -Ez 's/,([[:space:]]*[]}])/\1/g'
+  else
+    echo "{}"
+  fi
+}
+
+# A malformed entry (value neither an object nor false) is skipped with a
+# stderr warning instead of aborting the whole source; a file that fails to
+# parse at all is skipped the same way, so one bad user file only costs the
+# user's own entries, never the shipped defaults or web app bangs.
+jsonc_bangs() {
+  local file="$1" source="$2"
+  strip_jsonc "$file" | jq -r --arg source "$source" --arg file "$file" '
+    to_entries[]
+    | . as $entry
+    | try (
+        (if ($entry.value == false) then [$entry.key, "", "", $source, "disabled", "", ""]
+         else [$entry.key, ($entry.value.label // ""), ($entry.value.url // ""), $source, "browser", ($entry.value.icon // ""), ($entry.value.image // "")]
+         end)
+        | @tsv
+      ) catch (
+        ("omarchy-bang-list: " + $file + ": skipping malformed entry \"" + ($entry.key // "?") + "\": " + tostring) | stderr | empty
+      )
+  ' || printf 'omarchy-bang-list: %s: could not be parsed; skipping\n' "$file" >&2
+}
+
+webapp_bangs() {
+  local desktop shortcut url name icon
+  for desktop in "$HOME/.local/share/applications"/*.desktop; do
+    if [[ -f $desktop ]]; then
+      # Strip CR/tab/newline: a CRLF-terminated file or an embedded tab would
+      # otherwise corrupt the TSV column count or the shortcut itself.
+      shortcut=$(sed -n 's/^X-Omarchy-Bang=//p' "$desktop" | head -1 | tr -d '\r\t\n')
+      url=$(sed -n 's/^X-Omarchy-Bang-Url=//p' "$desktop" | head -1 | tr -d '\r\t\n')
+      if [[ -n $shortcut && -n $url ]]; then
+        name=$(sed -n 's/^Name=//p' "$desktop" | head -1 | tr -d '\r\t\n')
+        icon=$(sed -n 's/^Icon=//p' "$desktop" | head -1 | tr -d '\r\t\n')
+        printf '%s\t%s\t%s\twebapp\twebapp\t\t%s\n' "$shortcut" "$name" "$url" "$icon"
+      fi
+    fi
+  done
+}
+
+{
+  jsonc_bangs "$default_file" default
+  webapp_bangs
+  jsonc_bangs "$user_file" custom
+} | awk -F'\t' '{ rows[$1] = $0 } END { for (shortcut in rows) print rows[shortcut] }' | awk -F'\t' '$5 != "disabled"' | sort -t$'\t' -k1,1
+
+# The first awk keeps the last definition per shortcut (later sources override:
+# default < webapp < custom); the second drops `false` tombstones; sort fixes
+# the order.
