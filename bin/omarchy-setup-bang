@@ -1,0 +1,153 @@
+#!/bin/bash
+
+# omarchy:summary=Browse launcher search bangs and add your own
+# omarchy:args=[shortcut name url]
+# omarchy:examples=omarchy setup bang | omarchy-setup-bang so 'Stack Overflow' 'https://stackoverflow.com/search?q=%s'
+
+set -euo pipefail
+
+BANGS_FILE="$HOME/.config/omarchy/extensions/omarchy-bangs.jsonc"
+ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
+
+print_bangs() {
+  local tag="$1" listing source
+  listing=$(omarchy-bang-list)
+  case $tag in
+    WebApps) source="webapp" ;;
+    Custom) source="custom" ;;
+    Default) source="default" ;;
+    *) source="" ;;
+  esac
+  if [[ -n $source ]]; then
+    listing=$(awk -F'\t' -v s="$source" '$4 == s' <<<"$listing")
+  fi
+  if [[ -z $listing ]]; then
+    echo "No bangs in this set yet."
+  else
+    awk -F'\t' '{ printf "  !%-10s %-24s [%s]\n", $1, $2, $4 }' <<<"$listing"
+  fi
+}
+
+# The file must exist and end with a closing } on its own line before an
+# entry can be spliced in. Split out so add_bang can reject a broken file
+# up front, before it fetches an icon it would otherwise have to throw away;
+# append_entry calls it too, so append_entry stays safe to call on its own.
+ensure_bangs_file() {
+  if [[ ! -f $BANGS_FILE ]]; then
+    mkdir -p "$(dirname "$BANGS_FILE")"
+    printf '// Your launcher search bangs. %%s in a url is the query slot.\n{\n}\n' >"$BANGS_FILE"
+  fi
+  if [[ $(awk 'NF { last = $0 } END { print last }' "$BANGS_FILE") != "}" ]]; then
+    echo "Error: $BANGS_FILE must end with a closing } on its own line to append to it." >&2
+    exit 1
+  fi
+}
+
+append_entry() {
+  local shortcut="$1" name="$2" url="$3" image="$4"
+  local entry tmp
+  entry=$(jq -nc --arg label "$name" --arg url "$url" --arg image "$image" \
+    '{label: $label, url: $url} + (if $image == "" then {} else {image: $image} end)')
+
+  ensure_bangs_file
+
+  # Insert before the final closing brace; a trailing comma on our own line is
+  # fine, the parser strips it. Appending keeps the user's comments intact.
+  #
+  # A hand-written file's last entry commonly has no trailing comma (that's
+  # idiomatic JSON), which would otherwise leave two properties back-to-back
+  # with no separator between them -- invalid JSON that drops the whole user
+  # file, comments and all, from the registry. Find the real last entry line
+  # (skipping blank lines and full-line comments) and give it a comma unless
+  # it already ends in one or is the opening brace itself.
+  #
+  # The new line is passed through the environment (ENVIRON), not `awk -v`:
+  # `-v` C-style-decodes backslash escapes in its value, so jq's correctly
+  # escaped `\"` or `\\` in $entry would be re-decoded into a bare `"` or `\`,
+  # corrupting the JSON. ENVIRON values are used verbatim.
+  tmp=$(mktemp)
+  BANG_LINE="  \"$shortcut\": $entry," awk '
+    { lines[NR] = $0 }
+    END {
+      last = 0
+      for (i = NR; i >= 1; i--) {
+        if (lines[i] ~ /^\}[[:space:]]*$/) { last = i; break }
+      }
+      prev = 0
+      for (i = last - 1; i >= 1; i--) {
+        if (lines[i] ~ /^[[:space:]]*$/) continue
+        if (lines[i] ~ /^[[:space:]]*\/\//) continue
+        prev = i
+        break
+      }
+      if (prev > 0 && lines[prev] !~ /[,{][[:space:]]*$/) lines[prev] = lines[prev] ","
+      for (i = 1; i <= NR; i++) {
+        if (i == last) print ENVIRON["BANG_LINE"]
+        print lines[i]
+      }
+    }
+  ' "$BANGS_FILE" >"$tmp" && mv "$tmp" "$BANGS_FILE"
+}
+
+add_bang() {
+  local shortcut="$1" name="$2" url="$3"
+  local taken image origin
+
+  if [[ ! $shortcut =~ ^[a-z0-9-]+$ ]]; then
+    echo "Error: shortcut must be lowercase letters, digits, or dashes." >&2
+    exit 1
+  fi
+  taken=$(omarchy-bang-list | awk -F'\t' -v s="$shortcut" '$1 == s { print $2 " (" $4 ")"; exit }')
+  if [[ -n $taken ]]; then
+    echo "Error: !$shortcut is already taken by $taken." >&2
+    exit 1
+  fi
+  if [[ ! $url =~ ^https?:// ]]; then
+    echo "Error: search url must be a full http(s) url." >&2
+    exit 1
+  fi
+  if [[ $url != *%s* ]]; then
+    echo "Error: search url must contain %s where the query goes." >&2
+    exit 1
+  fi
+
+  # Fail on a broken bangs file before fetching an icon that would otherwise
+  # be orphaned by a rejected append.
+  ensure_bangs_file
+
+  image=""
+  origin=$(sed -E 's|^(https?://[^/]+).*|\1|' <<<"$url")
+  if omarchy-fetch-site-icon "$origin" "$ICON_DIR/bang-$shortcut.png"; then
+    gtk-update-icon-cache "$HOME/.local/share/icons/hicolor" &>/dev/null || true
+    image="bang-$shortcut"
+  fi
+
+  append_entry "$shortcut" "$name" "$url" "$image"
+  echo "Added !$shortcut ($name). Try it in the launcher (SUPER + SPACE)."
+}
+
+if (( $# == 3 )); then
+  add_bang "$1" "$2" "$3"
+elif (( $# == 0 )); then
+  while true; do
+    choice=$(gum choose "All" "WebApps" "Custom" "Default" "Add new bang" "Done" \
+      --header "Launcher search bangs — type !shortcut query in the menu")
+    case $choice in
+      All | WebApps | Custom | Default)
+        print_bangs "$choice"
+        ;;
+      "Add new bang")
+        shortcut=$(gum input --prompt "Shortcut> " --placeholder "e.g. so")
+        name=$(gum input --prompt "Name> " --placeholder "e.g. Stack Overflow")
+        url=$(gum input --prompt "Search URL (%s = query)> " --placeholder "https://stackoverflow.com/search?q=%s")
+        add_bang "$shortcut" "$name" "$url"
+        ;;
+      *)
+        break
+        ;;
+    esac
+  done
+else
+  echo "Usage: omarchy-setup-bang [shortcut name url]" >&2
+  exit 1
+fi
