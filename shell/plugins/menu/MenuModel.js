@@ -490,6 +490,106 @@ function guardScript(items) {
   return guards ? guardPrelude(guards) + guards : ""
 }
 
+function parseBangsTsv(text) {
+  var bangs = []
+  var lines = String(text || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var parts = lines[i].split("\t")
+    if (parts.length < 7 || !parts[0]) continue
+    bangs.push({
+      shortcut: parts[0],
+      label: parts[1],
+      url: parts[2],
+      source: parts[3],
+      opener: parts[4],
+      icon: parts[5],
+      image: parts[6]
+    })
+  }
+  return bangs
+}
+
+function findBang(bangs, shortcut) {
+  for (var i = 0; i < bangs.length; i++) {
+    if (bangs[i].shortcut === shortcut) return bangs[i]
+  }
+  return null
+}
+
+function shellQuoteWord(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'"
+}
+
+function bangRow(bang, overrides) {
+  var row = {
+    itemId: "bang." + bang.shortcut,
+    disabled: false,
+    kind: "bang",
+    icon: bang.icon || (bang.image ? "" : ""),
+    iconFont: "",
+    appIcon: bang.image || "",
+    appId: "",
+    label: "",
+    target: "",
+    detail: "",
+    path: "",
+    childCount: 0,
+    action: "",
+    provider: "",
+    score: 0,
+    section: ""
+  }
+  for (var key in overrides) row[key] = overrides[key]
+  return row
+}
+
+function bangSuggestionRows(bangs, prefix) {
+  var sorted = bangs.slice().sort(function(a, b) { return a.shortcut.localeCompare(b.shortcut) })
+  var rows = []
+  var needle = String(prefix || "").toLowerCase()
+  for (var i = 0; i < sorted.length; i++) {
+    var bang = sorted[i]
+    if (needle && bang.shortcut.toLowerCase().indexOf(needle) !== 0
+        && bang.label.toLowerCase().indexOf(needle) < 0) continue
+    rows.push(bangRow(bang, {
+      kind: "bang-suggest",
+      label: "!" + bang.shortcut,
+      detail: bang.label,
+      target: bang.shortcut,
+      score: rows.length
+    }))
+  }
+  return rows
+}
+
+function bangActionRow(bang, text) {
+  var url = bang.url.split("%s").join(encodeURIComponent(text))
+  var opener = bang.opener === "webapp" ? "omarchy-launch-webapp" : "omarchy-launch-browser"
+  return bangRow(bang, {
+    label: "Search " + bang.label + ": " + text,
+    action: opener + " " + shellQuoteWord(url)
+  })
+}
+
+// The bang face of the search field. Returns null when the query is not bang
+// territory (no ! prefix, or an unknown shortcut carrying a query — that text
+// deserves the normal search). Otherwise returns display rows: suggestions
+// while the shortcut is still being typed, one action row once a known
+// shortcut has a query.
+function bangRows(bangs, query) {
+  var text = String(query || "")
+  if (text.charAt(0) !== "!") return null
+  var rest = text.slice(1)
+  var space = rest.search(/\s/)
+  if (space < 0) return bangSuggestionRows(bangs, rest)
+  var shortcut = rest.slice(0, space).toLowerCase()
+  var searchText = rest.slice(space + 1).trim()
+  var bang = findBang(bangs, shortcut)
+  if (!bang) return null
+  if (!searchText) return bangSuggestionRows(bangs, shortcut)
+  return [bangActionRow(bang, searchText)]
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     guardReaders: GUARD_READERS,
@@ -519,6 +619,11 @@ if (typeof module !== "undefined") {
     descriptionTextMatches: descriptionTextMatches,
     matchesQuery: matchesQuery,
     searchScore: searchScore,
-    displayRow: displayRow
+    displayRow: displayRow,
+    parseBangsTsv: parseBangsTsv,
+    findBang: findBang,
+    bangSuggestionRows: bangSuggestionRows,
+    bangActionRow: bangActionRow,
+    bangRows: bangRows
   }
 }
