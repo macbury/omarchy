@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # omarchy:summary=Create a desktop launcher for a web app
-# omarchy:args=[name url icon-url-or-name [custom-exec] [mime-types]]
+# omarchy:args=[name url icon-url-or-name [custom-exec] [mime-types] [bang-shortcut] [bang-url]]
 
 set -e
 
@@ -57,6 +57,11 @@ if (( $# < 3 )); then
 
   CUSTOM_EXEC=""
   MIME_TYPES=""
+  BANG_SHORTCUT=$(gum input --prompt "Bang shortcut (optional)> " --placeholder "e.g. yt — empty to skip")
+  BANG_URL=""
+  if [[ -n $BANG_SHORTCUT ]]; then
+    BANG_URL=$(gum input --prompt "Search URL (%s = query)> " --placeholder "https://example.com/search?q=%s")
+  fi
   INTERACTIVE_MODE=true
 else
   APP_NAME="$1"
@@ -65,14 +70,70 @@ else
     APP_URL="https://$APP_URL"
   fi
   ICON_REF="$3"
-  CUSTOM_EXEC="$4" # Optional custom exec command
-  MIME_TYPES="$5"  # Optional mime types
+  CUSTOM_EXEC="$4"      # Optional custom exec command
+  MIME_TYPES="$5"       # Optional mime types
+  BANG_SHORTCUT="${6-}" # Optional launcher bang shortcut
+  BANG_URL="${7-}"      # Optional bang search url (%s = query)
   INTERACTIVE_MODE=false
 fi
 
 # Ensure valid execution
 if [[ -z $APP_NAME || -z $APP_URL ]]; then
   echo "You must set app name and app URL!"
+  exit 1
+fi
+
+DESKTOP_FILE="$HOME/.local/share/applications/$APP_NAME.desktop"
+
+# Validate the bang before any icon fetch or file write happens, so a
+# rejected shortcut or url never leaves behind an orphaned icon file.
+if [[ -n $BANG_SHORTCUT ]]; then
+  if [[ ! $BANG_SHORTCUT =~ ^[a-z0-9-]+$ ]]; then
+    echo "Error: bang shortcut must be lowercase letters, digits, or dashes." >&2
+    exit 1
+  fi
+
+  # Reinstalling this app must not trip over the bang it already owns. Read
+  # this app's own current registration directly (the same key
+  # omarchy-bang-list reads) rather than trusting the merged registry, since
+  # the merge only reports the winning source per shortcut.
+  own_shortcut=""
+  if [[ -f $DESKTOP_FILE ]]; then
+    own_shortcut=$(sed -n 's/^X-Omarchy-Bang=//p' "$DESKTOP_FILE" | head -1 | tr -d '\r\t\n')
+  fi
+
+  bang_listing=$(omarchy-bang-list)
+  winner_row=$(awk -F'\t' -v s="$BANG_SHORTCUT" '$1 == s { print; exit }' <<<"$bang_listing")
+  if [[ -n $winner_row ]]; then
+    winner_source=$(awk -F'\t' '{ print $4 }' <<<"$winner_row")
+    # Skip the collision only when our own file already registers exactly this
+    # shortcut AND still wins the registry for it -- a custom JSONC entry that
+    # has since claimed the same shortcut always wins, and the error stands.
+    # omarchy-setup-bang deliberately does NOT get this exemption: its job is
+    # adding a new custom bang, not reinstalling an app that carries one.
+    if [[ $own_shortcut != $BANG_SHORTCUT || $winner_source != "webapp" ]]; then
+      taken=$(awk -F'\t' '{ print $2 " (" $4 ")" }' <<<"$winner_row")
+      echo "Error: !$BANG_SHORTCUT is already taken by $taken." >&2
+      exit 1
+    fi
+  fi
+
+  if [[ ! $BANG_URL =~ ^https?:// ]]; then
+    echo "Error: bang search url must be a full http(s) url." >&2
+    exit 1
+  fi
+  # A newline in the url would split across .desktop lines, letting it inject
+  # arbitrary keys (e.g. a second Exec=) into the file.
+  if [[ $BANG_URL == *$'\n'* ]]; then
+    echo "Error: bang search url cannot contain a newline." >&2
+    exit 1
+  fi
+  if [[ $BANG_URL != *%s* ]]; then
+    echo "Error: bang search url must contain %s where the query goes." >&2
+    exit 1
+  fi
+elif [[ -n $BANG_URL ]]; then
+  echo "Error: bang search url given without a bang shortcut." >&2
   exit 1
 fi
 
@@ -104,7 +165,6 @@ fi
 EXEC_COMMAND="${CUSTOM_EXEC:-omarchy-launch-webapp $APP_URL}"
 
 # Create application .desktop file
-DESKTOP_FILE="$HOME/.local/share/applications/$APP_NAME.desktop"
 mkdir -p "$(dirname "$DESKTOP_FILE")"
 
 cat >"$DESKTOP_FILE" <<EOF
@@ -122,6 +182,14 @@ EOF
 # Add mime types if provided
 if [[ -n $MIME_TYPES ]]; then
   echo "MimeType=$MIME_TYPES" >>"$DESKTOP_FILE"
+fi
+
+# Register a launcher search bang tied to this web app's lifetime.
+if [[ -n $BANG_SHORTCUT && -n $BANG_URL ]]; then
+  {
+    echo "X-Omarchy-Bang=$BANG_SHORTCUT"
+    echo "X-Omarchy-Bang-Url=$BANG_URL"
+  } >>"$DESKTOP_FILE"
 fi
 
 chmod +x "$DESKTOP_FILE"
