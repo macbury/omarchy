@@ -87,4 +87,52 @@ assertEqual(fallbackGlyphRow[0].icon, genericGlyph, 'a bang with neither icon no
 
 const imagedIconRow = menu.bangRows(bangs, '!gh')
 assertEqual(imagedIconRow[0].icon, '', 'a bang backed by an image leaves icon empty so the image renders')
+
+const fs = require('fs')
+const menuQml = fs.readFileSync(path.join(root, 'shell/plugins/menu/Menu.qml'), 'utf8')
+
+assert(
+  /property var bangs: \[\]/.test(menuQml),
+  'menu holds a bangs registry property'
+)
+assert(
+  /root\.bangs = MenuModel\.parseBangsTsv\(bangProc\.collected\)/.test(menuQml),
+  'menu parses bang tsv through the model'
+)
+assert(
+  /var bangRows = MenuModel\.bangRows\(root\.bangs, query\)/.test(menuQml),
+  'rebuildDisplay consults the bang model'
+)
+assert(
+  /row\.kind === "bang-suggest"[\s\S]{0,120}root\.setFilter\("!" \+ row\.target \+ " "\)/.test(menuQml),
+  'activating a suggestion completes the filter instead of launching'
+)
+
+// The wiring alone proves nothing if the branches it lives in are hollow --
+// pin the actual bodies, not just that the identifiers appear somewhere.
+assert(
+  /if \(!bangProc\.running\)[\s\S]{0,80}bangProc\.running = true/.test(menuQml),
+  'opening the menu loads the bang registry once'
+)
+assert(
+  /if \(bangRows\)[\s\S]{0,60}displayModel\.append\(bangRows\[b\]\)[\s\S]{0,200}return/.test(menuQml),
+  'bang rows replace the search results instead of adding to them'
+)
+
+// A bang carrying an image (every user-created bang, via omarchy-setup-bang)
+// has icon: "" and appIcon: <image>. The row delegate must draw its icon off
+// that image role, not off row.kind === "app", or image-backed bangs render
+// with no icon at all.
+assert(
+  /readonly property bool hasImage: row\.appIcon\.length > 0 \|\| row\.isApp/.test(menuQml),
+  'the icon delegate treats appIcon as its own role instead of piggybacking on the app kind'
+)
+assert(
+  /id: appIconImage\s*\n\s*visible: row\.hasImage/.test(menuQml),
+  'the image element is gated on the image role, so an image-backed bang renders its icon'
+)
+assert(
+  /visible: row\.hasIcon && !row\.hasImage/.test(menuQml),
+  'the glyph element yields to an image so the two never draw on top of each other'
+)
 JS
