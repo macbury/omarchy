@@ -32,7 +32,7 @@ jsonc_bangs() {
          end)
         | @tsv
       ) catch (
-        ("omarchy-bang-list: " + $file + ": skipping malformed entry \"" + ($entry.key // "?") + "\": " + tostring) | stderr | empty
+        ("omarchy-bang-list: " + $file + ": skipping malformed entry \"" + ($entry.key // "?") + "\": " + tostring + "\n") | stderr | empty
       )
   ' || printf 'omarchy-bang-list: %s: could not be parsed; skipping\n' "$file" >&2
 }
@@ -54,12 +54,47 @@ webapp_bangs() {
   done
 }
 
+# The registry's own contract, enforced uniformly across all three sources
+# (a hand-written custom key or a hand-edited X-Omarchy-Bang= is exactly as
+# reachable as a shipped default): a shortcut must match ^[a-z0-9-]+$ -- the
+# same pattern both writers already enforce and the only one findBang's
+# exact compare and the suggestion filter's lowercased compare can agree on
+# -- and label/url must be non-empty with url containing %s, so a substituted
+# query always lands somewhere real. A `disabled` tombstone is exempt: by
+# design it carries no label or url and must survive to remove whatever
+# shares its shortcut. Runs on the merged stream, before dedup, so an invalid
+# entry is dropped outright instead of shadowing (and then, via the `false`
+# pass below, un-shadowing) whatever it collided with.
+valid_bangs() {
+  awk -F'\t' '
+    $5 == "disabled" { print; next }
+    $1 !~ /^[a-z0-9-]+$/ {
+      print "omarchy-bang-list: " $4 ": skipping bang \"" $1 "\": shortcut must be lowercase letters, digits, or dashes" > "/dev/stderr"
+      next
+    }
+    $2 == "" {
+      print "omarchy-bang-list: " $4 ": skipping bang \"" $1 "\": label is required" > "/dev/stderr"
+      next
+    }
+    $3 == "" {
+      print "omarchy-bang-list: " $4 ": skipping bang \"" $1 "\": url is required" > "/dev/stderr"
+      next
+    }
+    $3 !~ /%s/ {
+      print "omarchy-bang-list: " $4 ": skipping bang \"" $1 "\": url must contain %s" > "/dev/stderr"
+      next
+    }
+    { print }
+  '
+}
+
 {
   jsonc_bangs "$default_file" default
   webapp_bangs
   jsonc_bangs "$user_file" custom
-} | awk -F'\t' '{ rows[$1] = $0 } END { for (shortcut in rows) print rows[shortcut] }' | awk -F'\t' '$5 != "disabled"' | sort -t$'\t' -k1,1
+} | valid_bangs | awk -F'\t' '{ rows[$1] = $0 } END { for (shortcut in rows) print rows[shortcut] }' | awk -F'\t' '$5 != "disabled"' | sort -t$'\t' -k1,1
 
-# The first awk keeps the last definition per shortcut (later sources override:
+# valid_bangs drops any row that fails the contract above; the first awk
+# after it keeps the last definition per shortcut (later sources override:
 # default < webapp < custom); the second drops `false` tombstones; sort fixes
 # the order.

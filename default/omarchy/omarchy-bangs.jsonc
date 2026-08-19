@@ -17,5 +17,5 @@
   "gpt":    {"icon": "󰚩", "label": "ChatGPT", "url": "https://chatgpt.com/?q=%s"},
   // Gemini's web app ignores query parameters, so this opens Google's AI Mode
   // (Gemini backend) instead; without AI Mode it degrades to plain results.
-  "gemini": {"icon": "󰚩", "label": "Gemini", "url": "https://www.google.com/search?q=%s&udm=50"}
+  "gemini": {"icon": "󰚩", "label": "Gemini (AI Mode)", "url": "https://www.google.com/search?q=%s&udm=50"}
 }

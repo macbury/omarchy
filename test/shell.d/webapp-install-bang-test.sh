@@ -125,3 +125,87 @@ if run_install "YouTube" "https://youtube.com" "$icon_fixture" "" "" "v" "https:
 else
   pass "a shortcut owned by a custom entry is still rejected even when our own file also carries it"
 fi
+
+# Finding 3 (final review): in interactive mode, a rejected bang must warn and
+# drop the bang (BANG_SHORTCUT/BANG_URL cleared) instead of aborting the whole
+# install -- by the time a bang is validated there, the icon has already been
+# fetched and the user has already answered name, url, and icon. gum is not
+# installed in this environment, so the wizard cannot be driven end to end;
+# instead, source the script (its BASH_SOURCE guard keeps main() from running)
+# to call apply_bang_validation directly, the same function the interactive
+# and argument branches both call.
+HOME="$fake_home" OMARCHY_PATH="$fake_omarchy" PATH="$ROOT/bin:$mock_bin:$PATH"
+export HOME OMARCHY_PATH PATH
+source "$ROOT/bin/omarchy-webapp-install"
+
+no_such_desktop_file="$fake_home/.local/share/applications/NoSuchApp.desktop"
+bang_err_log="$test_tmp/bang-validation.log"
+
+# apply_bang_validation must be called directly (not through `$(...)`): a
+# command substitution forks a subshell, and BANG_SHORTCUT/BANG_URL are
+# cleared as a side effect on the real (non-subshell) globals, so capturing
+# its warning via command substitution would silently discard that side
+# effect and pass for the wrong reason. Redirecting stderr to a file instead
+# keeps the call in the current shell.
+
+BANG_SHORTCUT="Bad Shortcut"
+BANG_URL="https://example.com/?q=%s"
+if apply_bang_validation "true" "$no_such_desktop_file" 2>"$bang_err_log"; then
+  bang_err=$(cat "$bang_err_log")
+fi
+if [[ -z $BANG_SHORTCUT && -z $BANG_URL && $bang_err == *"Warning:"*"lowercase letters"* ]]; then
+  pass "interactive mode warns and drops an invalid bang shortcut instead of aborting"
+else
+  fail "interactive mode warns and drops an invalid bang shortcut instead of aborting" \
+    "shortcut=[$BANG_SHORTCUT] url=[$BANG_URL] output=[$bang_err]"
+fi
+
+BANG_SHORTCUT="g"
+BANG_URL="https://example.com/?q=%s"
+if apply_bang_validation "true" "$no_such_desktop_file" 2>"$bang_err_log"; then
+  bang_err=$(cat "$bang_err_log")
+fi
+if [[ -z $BANG_SHORTCUT && -z $BANG_URL && $bang_err == *"already taken"* ]]; then
+  pass "interactive mode warns and drops a taken bang shortcut instead of aborting"
+else
+  fail "interactive mode warns and drops a taken bang shortcut instead of aborting" \
+    "shortcut=[$BANG_SHORTCUT] url=[$BANG_URL] output=[$bang_err]"
+fi
+
+BANG_SHORTCUT="ns"
+BANG_URL="https://example.com/search"
+if apply_bang_validation "true" "$no_such_desktop_file" 2>"$bang_err_log"; then
+  bang_err=$(cat "$bang_err_log")
+fi
+if [[ -z $BANG_SHORTCUT && -z $BANG_URL && $bang_err == *"%s"* ]]; then
+  pass "interactive mode warns and drops a bang url without %s instead of aborting"
+else
+  fail "interactive mode warns and drops a bang url without %s instead of aborting" \
+    "shortcut=[$BANG_SHORTCUT] url=[$BANG_URL] output=[$bang_err]"
+fi
+
+# Argument mode keeps its original contract untouched: apply_bang_validation
+# returns non-zero and leaves BANG_SHORTCUT/BANG_URL alone, so the real call
+# site's `|| exit 1` still aborts before any icon fetch or file write.
+BANG_SHORTCUT="g"
+BANG_URL="https://example.com/?q=%s"
+if apply_bang_validation "false" "$no_such_desktop_file" 2>"$bang_err_log"; then
+  fail "argument mode still rejects a taken bang shortcut instead of dropping it"
+else
+  bang_err=$(cat "$bang_err_log")
+  if [[ -n $BANG_SHORTCUT && -n $BANG_URL && $bang_err == *"Error:"*"already taken"* ]]; then
+    pass "argument mode still rejects a taken bang shortcut instead of dropping it"
+  else
+    fail "argument mode still rejects a taken bang shortcut instead of dropping it" \
+      "shortcut=[$BANG_SHORTCUT] url=[$BANG_URL] output=[$bang_err]"
+  fi
+fi
+
+# No shortcut and no url given at all must stay a no-op either way.
+BANG_SHORTCUT=""
+BANG_URL=""
+if apply_bang_validation "true" "$no_such_desktop_file"; then
+  pass "no bang given is a no-op for apply_bang_validation"
+else
+  fail "no bang given is a no-op for apply_bang_validation"
+fi

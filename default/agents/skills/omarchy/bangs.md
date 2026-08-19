@@ -35,7 +35,7 @@ Alternatively, edit `~/.config/omarchy/extensions/omarchy-bangs.jsonc` directly:
 }
 ```
 
-Keys are shortcuts (no `!`). An entry with a shipped shortcut overrides it; `false` removes it. Optional `icon` (icon-font glyph) or `image` (icon name resolvable in the hicolor theme) sets the row icon; a bang with neither gets a generic search glyph. Comments only on their own lines; trailing commas are fine. If you hand-write an entry with no trailing comma (normal, idiomatic JSON), that's fine too — `omarchy setup bang` inserts the missing comma itself the next time it appends a bang to the file. The file is read the next time the menu opens.
+Keys are shortcuts (no `!`). An entry with a shipped shortcut overrides it; `false` removes it. The registry enforces the same rules `omarchy setup bang` does: a shortcut must be lowercase letters, digits, or dashes; `label` and `url` are both required; and `url` must contain `%s`. An entry that fails any of those (other than a `false` tombstone, which is exempt) is skipped with a warning on stderr — it never reaches the menu. Optional `icon` (icon-font glyph) or `image` (icon name resolvable in the hicolor theme) sets the row icon; a bang with neither gets a generic search glyph. Comments only on their own lines; trailing commas are fine. If you hand-write an entry with no trailing comma (normal, idiomatic JSON), that's fine too — `omarchy setup bang` inserts the missing comma itself the next time it appends a bang to the file. The file is read the next time the menu opens.
 
 ## Web app bangs
 

@@ -149,9 +149,101 @@ malformed_output=$(HOME="$real_home" OMARCHY_PATH="$ROOT" bash "$ROOT/bin/omarch
 malformed_status=$?
 set -e
 
-if [[ $malformed_status == 0 && $(wc -l <<<"$malformed_output") == 10 ]]; then
-  pass "a malformed user entry still yields the ten shipped defaults"
+# Compared against the clean run above rather than a literal count: this test
+# is about error containment, not the size of the shipped default set, and a
+# hardcoded count would fail here every time a default bang is added or removed.
+clean_count=$(wc -l <<<"$real_output")
+
+if [[ $malformed_status == 0 && $(wc -l <<<"$malformed_output") == $clean_count ]]; then
+  pass "a malformed user entry still yields the shipped defaults unchanged"
 else
   printf 'exit status: %s\n' "$malformed_status" >&2
-  fail "a malformed user entry still yields the ten shipped defaults" "$malformed_output"
+  fail "a malformed user entry still yields the shipped defaults unchanged" "$malformed_output"
 fi
+
+# The registry must enforce the same contract the model and both writers
+# already assume: a shortcut the model can never match, or an entry missing a
+# required field, must not become a live -- or shadowing -- bang. All of the
+# following read the real shipped defaults so "falls back to the shipped
+# default" means something concrete: !g really is Google.
+
+cat >"$real_home/.config/omarchy/extensions/omarchy-bangs.jsonc" <<'EOF'
+{
+  "g": {},
+}
+EOF
+output=$(HOME="$real_home" OMARCHY_PATH="$ROOT" bash "$ROOT/bin/omarchy-bang-list" 2>"$test_tmp/err.log")
+if grep -q $'^g\tGoogle\thttps://www.google.com/search?q=%s\tdefault\tbrowser' <<<"$output" \
+  && grep -q 'skipping bang "g"' "$test_tmp/err.log"; then
+  pass "an empty object for a shipped shortcut warns and !g still resolves to the shipped default"
+else
+  fail "an empty object for a shipped shortcut warns and !g still resolves to the shipped default" \
+    "$output"$'\n'"$(cat "$test_tmp/err.log")"
+fi
+
+cat >"$real_home/.config/omarchy/extensions/omarchy-bangs.jsonc" <<'EOF'
+{
+  "g": null,
+}
+EOF
+output=$(HOME="$real_home" OMARCHY_PATH="$ROOT" bash "$ROOT/bin/omarchy-bang-list" 2>"$test_tmp/err.log")
+if grep -q $'^g\tGoogle\thttps://www.google.com/search?q=%s\tdefault\tbrowser' <<<"$output" \
+  && grep -q 'skipping bang "g"' "$test_tmp/err.log"; then
+  pass "a null value for a shipped shortcut warns and !g still resolves to the shipped default"
+else
+  fail "a null value for a shipped shortcut warns and !g still resolves to the shipped default" \
+    "$output"$'\n'"$(cat "$test_tmp/err.log")"
+fi
+
+cat >"$real_home/.config/omarchy/extensions/omarchy-bangs.jsonc" <<'EOF'
+{
+  "SO": {"label": "Stack Overflow", "url": "https://stackoverflow.com/search?q=%s"},
+}
+EOF
+output=$(HOME="$real_home" OMARCHY_PATH="$ROOT" bash "$ROOT/bin/omarchy-bang-list" 2>"$test_tmp/err.log")
+if ! grep -qi $'^SO\t' <<<"$output" && grep -q 'skipping bang "SO"' "$test_tmp/err.log"; then
+  pass "an uppercase shortcut warns and does not appear in the output"
+else
+  fail "an uppercase shortcut warns and does not appear in the output" "$output"$'\n'"$(cat "$test_tmp/err.log")"
+fi
+
+cat >"$real_home/.config/omarchy/extensions/omarchy-bangs.jsonc" <<'EOF'
+{
+  "my bang": {"label": "My Bang", "url": "https://example.com/search?q=%s"},
+}
+EOF
+output=$(HOME="$real_home" OMARCHY_PATH="$ROOT" bash "$ROOT/bin/omarchy-bang-list" 2>"$test_tmp/err.log")
+if ! grep -q 'my bang' <<<"$output" && grep -q 'skipping bang "my bang"' "$test_tmp/err.log"; then
+  pass "a space-containing shortcut warns and does not appear in the output"
+else
+  fail "a space-containing shortcut warns and does not appear in the output" "$output"$'\n'"$(cat "$test_tmp/err.log")"
+fi
+
+cat >"$real_home/.config/omarchy/extensions/omarchy-bangs.jsonc" <<'EOF'
+{
+  "noslot": {"label": "No Slot", "url": "https://example.com/search"},
+}
+EOF
+output=$(HOME="$real_home" OMARCHY_PATH="$ROOT" bash "$ROOT/bin/omarchy-bang-list" 2>"$test_tmp/err.log")
+if ! grep -q $'^noslot\t' <<<"$output" && grep -q 'skipping bang "noslot"' "$test_tmp/err.log"; then
+  pass "a url without %s warns and does not appear in the output"
+else
+  fail "a url without %s warns and does not appear in the output" "$output"$'\n'"$(cat "$test_tmp/err.log")"
+fi
+
+# The tombstone path must not regress now that invalid entries are filtered
+# before dedup: `false` still carries no label/url by design, so it must
+# bypass the new filter rather than get dropped as an "empty label" bang.
+cat >"$real_home/.config/omarchy/extensions/omarchy-bangs.jsonc" <<'EOF'
+{
+  "g": false,
+}
+EOF
+output=$(HOME="$real_home" OMARCHY_PATH="$ROOT" bash "$ROOT/bin/omarchy-bang-list" 2>"$test_tmp/err.log")
+if ! grep -q $'^g\t' <<<"$output"; then
+  pass "a false tombstone still removes the shipped default"
+else
+  fail "a false tombstone still removes the shipped default" "$output"
+fi
+
+rm -f "$real_home/.config/omarchy/extensions/omarchy-bangs.jsonc"

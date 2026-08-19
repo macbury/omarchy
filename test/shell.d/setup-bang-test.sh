@@ -186,3 +186,31 @@ else
   fi
 fi
 sed -i '$ d' "$bangs_file"
+
+# The merged registry drops `false` tombstones, so a shortcut the user
+# already tombstoned in their own file looks free there. Appending past it
+# would leave two "g" keys in the same file -- jq's last-wins currently hides
+# that only because the append lands after the tombstone; reordering the
+# file would resurrect the tombstone and silently kill the new bang. Refuse
+# instead.
+cat >"$bangs_file" <<'EOF'
+// My bangs
+{
+  "g": false
+}
+EOF
+if run_setup g "Google Again" "https://example.com/?q=%s" 2>"$test_tmp/err.log"; then
+  fail "a previously tombstoned shortcut is refused, not appended past"
+else
+  err_output=$(cat "$test_tmp/err.log")
+  if [[ $err_output == *"tombstone"* && $(grep -c '"g"' "$bangs_file") == 1 ]]; then
+    pass "a previously tombstoned shortcut is refused, not appended past"
+  else
+    fail "a previously tombstoned shortcut is refused, not appended past" "$err_output"$'\n'"$(cat "$bangs_file")"
+  fi
+fi
+if ! run_list | grep -q $'^g\t'; then
+  pass "the tombstoned shortcut stays disabled after the refused attempt"
+else
+  fail "the tombstoned shortcut stays disabled after the refused attempt" "$(run_list)"
+fi
