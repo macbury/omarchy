@@ -62,7 +62,10 @@ bang_validation_error() {
     own_shortcut=$(sed -n 's/^X-Omarchy-Bang=//p' "$desktop_file" | head -1 | tr -d '\r\t\n')
   fi
 
-  bang_listing=$(omarchy-bang-list)
+  if ! bang_listing=$(omarchy-bang-list); then
+    echo "could not read the bang registry."
+    return 1
+  fi
   winner_row=$(awk -F'\t' -v s="$shortcut" '$1 == s { print; exit }' <<<"$bang_listing")
   if [[ -n $winner_row ]]; then
     winner_source=$(awk -F'\t' '{ print $4 }' <<<"$winner_row")

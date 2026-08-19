@@ -73,6 +73,30 @@ else
   pass "a shortcut owned by a different web app is still rejected"
 fi
 
+# A failing registry read must not read as "no collision found". Stub
+# omarchy-bang-list to fail in a controlled way (rather than unsetting
+# OMARCHY_PATH) and put it ahead of the real bin/ on PATH so it shadows it.
+broken_bin="$test_tmp/broken-bin"
+mkdir -p "$broken_bin"
+cat >"$broken_bin/omarchy-bang-list" <<'SH'
+#!/bin/bash
+exit 1
+SH
+chmod +x "$broken_bin/omarchy-bang-list"
+
+broken_registry_desktop="$fake_home/.local/share/applications/BrokenRegistry.desktop"
+if HOME="$fake_home" OMARCHY_PATH="$fake_omarchy" PATH="$broken_bin:$ROOT/bin:$mock_bin:$PATH" \
+  bash "$ROOT/bin/omarchy-webapp-install" "BrokenRegistry" "https://example.com" "$icon_fixture" "" "" "br" "https://example.com/?q=%s" 2>/dev/null; then
+  fail "a failing registry read aborts argument mode instead of writing the bang unchecked"
+else
+  pass "a failing registry read aborts argument mode instead of writing the bang unchecked"
+fi
+if [[ ! -e $broken_registry_desktop ]]; then
+  pass "a failing registry read leaves no desktop file behind"
+else
+  fail "a failing registry read leaves no desktop file behind" "$(cat "$broken_registry_desktop")"
+fi
+
 if run_install "Clash" "https://example.org" "$icon_fixture" "" "" "g" "https://example.org/?q=%s" 2>/dev/null; then
   fail "a taken bang shortcut aborts the install"
 else
