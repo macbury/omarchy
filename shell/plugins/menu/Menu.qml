@@ -74,6 +74,7 @@ Item {
   property var providersLoaded: ({})
   property var providerQueue: []
   property int providerRevision: 0
+  property var bangs: []
 
   // Shared application engine (entries, hidden filters, icons, launch,
   // removal), owned by the shell and also used by the standalone launcher.
@@ -618,6 +619,19 @@ Item {
     var query = root.filterText.trim()
     root.searchDivider = false
 
+    if (query.charAt(0) === "!") {
+      var bangRows = MenuModel.bangRows(root.bangs, query)
+      if (bangRows) {
+        for (var b = 0; b < bangRows.length; b++) displayModel.append(bangRows[b])
+        layoutSerial += 1
+        root.settleCursor()
+        Qt.callLater(function() {
+          if (displayModel.count > 0) root.revealCursor()
+        })
+        return
+      }
+    }
+
     if (query) {
       var currentRows = []
       var drilldownRows = []
@@ -774,6 +788,8 @@ Item {
     var row = displayModel.get(index)
     if (row.kind === "menu" || row.kind === "link") {
       root.setActiveMenu(row.target || row.itemId, true, fromPointer)
+    } else if (row.kind === "bang-suggest") {
+      root.setFilter("!" + row.target + " ")
     } else if (row.kind === "app") {
       var appId = row.appId
       var label = row.label
@@ -847,6 +863,10 @@ Item {
     cursorActive = true
     root.disarmPointer()
     root.evaluateGuards()
+    if (!bangProc.running) {
+      bangProc.collected = ""
+      bangProc.running = true
+    }
     opened = true
     rebuildDisplay()
     invalidateVolatileProvider(activeMenu)
@@ -936,6 +956,19 @@ Item {
         if (root.filterText.trim()) root.loadProvidersForSearch()
       }
       root.startNextProvider()
+    }
+  }
+
+  Process {
+    id: bangProc
+    property string collected: ""
+    command: ["omarchy-bang-list"]
+    stdout: SplitParser {
+      onRead: function(data) { bangProc.collected += data + "\n" }
+    }
+    onExited: {
+      root.bangs = MenuModel.parseBangsTsv(bangProc.collected)
+      if (root.opened && root.filterText.trim().charAt(0) === "!") root.rebuildDisplay()
     }
   }
 
@@ -1263,7 +1296,8 @@ Item {
 
               readonly property bool hasCursor: root.cursorActive && row.index === root.selectedIndex
               readonly property bool isApp: row.kind === "app"
-              readonly property bool hasIcon: row.icon.length > 0 || row.isApp
+              readonly property bool hasImage: row.appIcon.length > 0 || row.isApp
+              readonly property bool hasIcon: row.icon.length > 0 || row.hasImage
 
               width: ListView.view.width
               height: root.rowHeightForDetail(row.detail)
@@ -1287,7 +1321,7 @@ Item {
 
               Text {
                 id: iconText
-                visible: row.hasIcon && !row.isApp
+                visible: row.hasIcon && !row.hasImage
                 text: row.icon
                 color: row.hasCursor ? root.selectedText : root.foreground
                 font.family: row.iconFont.length > 0 ? row.iconFont : root.fontFamily
@@ -1302,7 +1336,7 @@ Item {
 
               Image {
                 id: appIconImage
-                visible: row.isApp
+                visible: row.hasImage
                 width: Style.font.iconLarge
                 height: Style.font.iconLarge
                 fillMode: Image.PreserveAspectFit
@@ -1310,7 +1344,7 @@ Item {
                 // PNG icons upscaled and blurry on HiDPI displays.
                 sourceSize.width: width * Screen.devicePixelRatio
                 sourceSize.height: height * Screen.devicePixelRatio
-                source: row.isApp && root.appLibrary ? root.appLibrary.iconSource(row.appIcon) : ""
+                source: row.hasImage && root.appLibrary ? root.appLibrary.iconSource(row.appIcon) : ""
                 asynchronous: true
                 anchors.left: parent.left
                 anchors.leftMargin: root.rowReservedBorderLeft + Style.space(8) + (Style.space(36) - width) / 2

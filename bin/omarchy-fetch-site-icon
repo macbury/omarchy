@@ -1,0 +1,57 @@
+#!/bin/bash
+
+# omarchy:group=cmd
+# omarchy:name=fetch site icon
+# omarchy:hidden=true
+# omarchy:summary=Download a site's icon (favicon/apple-touch-icon) to a PNG file
+# omarchy:args=[--direct] url dest.png
+
+set -eu
+
+direct="false"
+if [[ ${1-} == "--direct" ]]; then
+  direct="true"
+  shift
+fi
+
+url="${1-}"
+dest="${2-}"
+if [[ -z $url || -z $dest ]]; then
+  echo "Usage: omarchy-fetch-site-icon [--direct] <url> <dest.png>" >&2
+  exit 1
+fi
+
+download_icon() {
+  curl -fsSL --max-time 10 -o "$2" "$1" 2>/dev/null &&
+    [[ -s $2 && $(file -b --mime-type "$2") == image/* ]]
+}
+
+fetch_site_icon() {
+  local site_url="$1" dest="$2"
+  local origin page icon_url
+  origin=$(sed -E 's|^(https?://[^/]+).*|\1|' <<<"$site_url")
+
+  # Prefer the site's own high-res icon (apple-touch-icon is typically 180px+),
+  # then the well-known path, then Google's favicon service as a last resort.
+  page=$(curl -fsSL --max-time 5 "$site_url" 2>/dev/null | head -c 100000 | tr '\n' ' ')
+  icon_url=$(grep -oiE "<link[^>]*rel=[\"'][^\"']*apple-touch-icon[^\"']*[\"'][^>]*>" <<<"$page" |
+    grep -oiE "href=[\"'][^\"']+" | head -1 | sed -E "s/^href=[\"']//")
+
+  case $icon_url in
+  http://* | https://*) ;;
+  //*) icon_url="https:$icon_url" ;;
+  /*) icon_url="$origin$icon_url" ;;
+  ?*) icon_url="$origin/$icon_url" ;;
+  esac
+
+  { [[ -n $icon_url ]] && download_icon "$icon_url" "$dest"; } ||
+    download_icon "$origin/apple-touch-icon.png" "$dest" ||
+    download_icon "https://www.google.com/s2/favicons?domain=${site_url}&sz=256" "$dest"
+}
+
+mkdir -p "$(dirname "$dest")"
+if [[ $direct == "true" ]]; then
+  download_icon "$url" "$dest"
+else
+  fetch_site_icon "$url" "$dest"
+fi

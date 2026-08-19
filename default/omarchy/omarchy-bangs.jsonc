@@ -1,0 +1,21 @@
+// Launcher search bangs. Type !<shortcut> <query> in the menu's search field.
+// %s in a url is replaced with the url-encoded query. Add your own bangs in
+// ~/.config/omarchy/extensions/omarchy-bangs.jsonc (same format; an entry with
+// the same shortcut overrides this file, a value of false removes it).
+// Comments must sit on their own lines.
+{
+  "g":      {"icon": "󰊭", "label": "Google", "url": "https://www.google.com/search?q=%s"},
+  "yt":     {"icon": "", "label": "YouTube", "url": "https://www.youtube.com/results?search_query=%s"},
+  "w":      {"icon": "", "label": "Wikipedia", "url": "https://en.wikipedia.org/wiki/Special:Search?search=%s"},
+  "r":      {"icon": "", "label": "Reddit", "url": "https://www.reddit.com/search/?q=%s"},
+  "gh":     {"icon": "", "label": "GitHub", "url": "https://github.com/search?q=%s"},
+  "aw":     {"icon": "󰣇", "label": "Arch Wiki", "url": "https://wiki.archlinux.org/index.php?search=%s"},
+  "gm":     {"icon": "󰍎", "label": "Google Maps", "url": "https://www.google.com/maps/search/%s"},
+  // The Claude url matches the q parameter Anthropic documents for its desktop
+  // deep links; the web app accepts it too but does not document it.
+  "claude": {"icon": "󰚩", "label": "Claude", "url": "https://claude.ai/new?q=%s"},
+  "gpt":    {"icon": "󰚩", "label": "ChatGPT", "url": "https://chatgpt.com/?q=%s"},
+  // Gemini's web app ignores query parameters, so this opens Google's AI Mode
+  // (Gemini backend) instead; without AI Mode it degrades to plain results.
+  "gemini": {"icon": "󰚩", "label": "Gemini (AI Mode)", "url": "https://www.google.com/search?q=%s&udm=50"}
+}

@@ -95,6 +95,9 @@ Exceptions are allowed for migration and package-helper scripts where the helper
   [`docs/menu.md`](docs/menu.md) covers the schema, guards, and providers.
 - Do not add `aliases` to new menu entries. Aliases are reserved for
   established alternate names users already type, kept for compatibility.
+- Launcher search bangs (`!<shortcut> <query>`) are defined in
+  `default/omarchy/omarchy-bangs.jsonc`; [`docs/bangs.md`](docs/bangs.md)
+  covers the registry, precedence, and menu wiring.
 
 # Config Structure
 
